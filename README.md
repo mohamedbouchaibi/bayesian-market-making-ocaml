@@ -19,58 +19,58 @@ Research status: technical report, not peer reviewed.
 
 ## Core model
 
-The terminal value is binary,
+The terminal value is binary:
 
-\[
-V \in \{L,H\}, \qquad P(V=H)=p.
-\]
+```math
+V \in \lbrace L, H \rbrace, \qquad P(V = H) = p.
+```
 
-Each arriving trader is informed with probability \(\alpha\). An informed trader buys in the high state and sells in the low state. A noise trader buys or sells with equal probability. Therefore,
+Each arriving trader is informed with probability $`\alpha`$. An informed trader buys in the high state and sells in the low state. A noise trader buys or sells with equal probability. Therefore,
 
-\[
-P(Buy\mid H)=\frac{1+\alpha}{2}, \qquad
-P(Buy\mid L)=\frac{1-\alpha}{2}.
-\]
+```math
+P(\text{Buy} \mid H) = \frac{1+\alpha}{2}, \qquad
+P(\text{Buy} \mid L) = \frac{1-\alpha}{2}.
+```
 
-The competitive ask and bid are conditional expectations of terminal value given the side that trades. For a general prior \(p\),
+The competitive ask and bid are conditional expectations of terminal value given the side that trades. For a general prior $`p`$,
 
-\[
-A=L+(H-L)\frac{p(1+\alpha)}{1+\alpha(2p-1)},
-\]
+```math
+A = L + (H-L)\,\frac{p(1+\alpha)}{1+\alpha(2p-1)},
+```
 
-\[
-B=L+(H-L)\frac{p(1-\alpha)}{1-\alpha(2p-1)}.
-\]
+```math
+B = L + (H-L)\,\frac{p(1-\alpha)}{1-\alpha(2p-1)}.
+```
 
 Hence
 
-\[
-A-B=(H-L)\frac{4\alpha p(1-p)}{1-\alpha^2(2p-1)^2}.
-\]
+```math
+A - B = (H-L)\,\frac{4\alpha p(1-p)}{1-\alpha^2(2p-1)^2}.
+```
 
-At the symmetric prior \(p=1/2\), this reduces to
+At the symmetric prior $`p = 1/2`$, this reduces to
 
-\[
-A-B=(H-L)\alpha.
-\]
+```math
+A - B = (H-L)\,\alpha.
+```
 
-With \(L=90\), \(H=110\), and \(\alpha=0.20\), the initial quote is `98 / 102`.
+With $`L = 90`$, $`H = 110`$, and $`\alpha = 0.20`$, the initial quote is `98 / 102`.
 
 Order flow updates the posterior in log-odds space. One buy adds
 
-\[
-\lambda=\log\frac{1+\alpha}{1-\alpha}
-\]
+```math
+\lambda = \log\frac{1+\alpha}{1-\alpha}
+```
 
-to the log odds of the high state, while one sell subtracts the same amount. Under the high state, the expected log-odds drift per trade is \(\alpha\lambda\). This gives an analytical explanation for the faster price discovery seen at larger values of \(\alpha\).
+to the log odds of the high state, while one sell subtracts the same amount. Under the high state, the expected log-odds drift per trade is $`\alpha\lambda`$. This gives an analytical explanation for the faster price discovery seen at larger values of $`\alpha`$.
 
-A second benchmark makes the misspecification experiment easier to interpret. If the true informed fraction is \(\alpha\), the market maker quotes using \(\widehat{\alpha}\), the prior \(p\) is otherwise correct, and every incoming order executes, then expected P&L on the next trade is
+A second benchmark makes the misspecification experiment easier to interpret. If the true informed fraction is $`\alpha`$, the market maker quotes using $`\widehat{\alpha}`$, the prior $`p`$ is otherwise correct, and every incoming order executes, then expected P&L on the next trade is
 
-\[
-E[\Pi_1]=(H-L)\frac{2p(1-p)(\widehat{\alpha}-\alpha)}{1-\widehat{\alpha}^2(2p-1)^2}.
-\]
+```math
+E[\Pi_1] = (H-L)\,\frac{2p(1-p)(\widehat{\alpha}-\alpha)}{1-\widehat{\alpha}^2(2p-1)^2}.
+```
 
-At \(p=1/2\), this becomes \(E[\Pi_1]=(H-L)(\widehat{\alpha}-\alpha)/2\). Positive P&L from overestimating \(\alpha\) is therefore partly mechanical in the forced-execution model; wider quotes do not lose flow.
+At $`p = 1/2`$, this becomes $`E[\Pi_1] = (H-L)(\widehat{\alpha}-\alpha)/2`$. Positive P&L from overestimating $`\alpha`$ is therefore partly mechanical in the forced-execution model; wider quotes do not lose flow.
 
 ## What is tested
 

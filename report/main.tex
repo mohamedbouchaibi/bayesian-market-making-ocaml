@@ -66,7 +66,7 @@ The information model is a simplified descendant of Glosten and Milgrom \cite{gl
 
 The inventory appendix is conceptually separate. Its quote-sensitive fill mechanism is motivated by the inventory and execution trade-off studied by Avellaneda and Stoikov \cite{avellaneda_stoikov_2008} and by Gu\'eant, Lehalle, and Fernandez-Tapia \cite{gueant_2013}. The linear inventory skew used here is not an optimal-control solution. It is retained only to show how a price-dependent arrival mechanism changes what can be inferred from simulated P\&L.
 
-The regime-change experiment uses a rolling window as a transparent heuristic. A principled extension would replace it with a latent-state or online changepoint model, such as Bayesian online changepoint detection \cite{adams_mackay_2007}.
+The regime-change experiment compares a rolling-window heuristic against a factorized hidden Markov model (HMM) filter that allows information intensity to switch while preserving accumulated evidence about the persistent fundamental value. Online changepoint formulations such as Bayesian online changepoint detection \cite{adams_mackay_2007} provide a natural non-parametric generalisation.
 
 \section{Binary Information Model}
 
@@ -222,22 +222,44 @@ Quotes integrate over both sources of uncertainty.
 
 This model has an identification problem. A run of buys can be explained by a high terminal value, a large informed fraction, or both. One short tape with one fixed hidden value does not cleanly separate those explanations. The joint filter is therefore evaluated as an estimator with visible uncertainty, not treated as a strictly superior replacement for a correctly specified fixed-parameter model.
 
-The stationary assumption is then violated deliberately. The simulation changes $\alpha$ from $0.05$ to $0.40$ halfway through an episode. A full-history filter remains Bayesian under the wrong assumption that one constant $\alpha$ generated the complete tape. Rolling filters rebuild the joint posterior from only the most recent $w$ observations. They adapt faster by discarding evidence, which increases variance and introduces a tuning parameter.
+The stationary assumption is then violated deliberately. The simulation changes $\alpha$ from $0.05$ to $0.40$ halfway through an episode. A full-history filter remains Bayesian under the wrong assumption that one constant $\alpha$ generated the complete tape. Rolling filters rebuild the joint posterior from only the most recent $w$ observations. They adapt faster by discarding evidence, which increases variance, introduces a tuning parameter, and forgets early observations about the persistent fundamental value $V$.
+
+A cleaner Bayesian alternative is a factorized regime-switching HMM filter over $(V,\alpha_t)$ in which $V$ remains fixed while $\alpha_t$ follows a symmetric Markov transition with per-trade switch hazard $\eta\in[0,1)$:
+\begin{equation}
+P(\alpha_t=j\mid\alpha_{t-1}=i)
+=(1-\eta)\mathbf{1}_{j=i}+\frac{\eta}{K-1}\mathbf{1}_{j\neq i},
+\end{equation}
+for grid size $K>1$. Propagating the high-state and low-state posterior rows independently through this kernel before each likelihood update preserves the marginal state belief $P(V=H\mid\mathcal{F}_{t-1})$ exactly while allowing $\alpha_t$ to adapt without discarding past evidence about $V$. At $\eta=0$, the filter reduces identically to the stationary joint posterior.
+
+\subsection{Price-elastic noise demand and endogenous adverse selection}
+
+To test whether the overestimation profits in the baseline misspecification grid are an artefact of forced execution, an elastic execution variant allows arriving noise traders to balk with probability $1-\exp(-k\max(0,d))$, where $d$ is the quoted half-spread relative to pre-trade fair value and $k\ge 0$ is demand elasticity. Informed traders still execute whenever the posted quote offers positive surplus ($A_t<H$ or $B_t>L$). At the symmetric prior $p=1/2$, the exact one-trade expected P\&L becomes
+\begin{equation}
+E[\Pi_1^{\mathrm{elastic}}]
+=\frac{H-L}{2}\Big[(1-\alpha)\widehat{\alpha}\,e^{-k\frac{H-L}{2}\widehat{\alpha}}-\alpha(1-\widehat{\alpha})\Big],
+\end{equation}
+which reduces to the forced-execution identity at $k=0$. Because wider quotes repel noise traders faster than informed traders, the effective informed share conditional on execution rises above the nominal arrival fraction:
+\begin{equation}
+\alpha_{\mathrm{eff}}(\delta)=\frac{\alpha}{\alpha+(1-\alpha)e^{-k\delta}}>\alpha \qquad (k>0,\ \delta>0).
+\end{equation}
+Naive Glosten-Milgrom quoting using the arrival parameter $\alpha$ therefore suffers negative expected P\&L even when $\widehat{\alpha}=\alpha$ once $k>0$.
 
 \section{Experimental Design}
 
 \subsection{Evaluation questions}
 
-The numerical experiments evaluate eight claims:
+The numerical experiments evaluate ten claims:
 \begin{enumerate}[label=Q\arabic*.]
 \item Does the simulated conditional-value spread recover the analytical benchmark?
 \item Does larger $\alpha$ produce faster posterior concentration, as implied by the log-odds drift?
 \item How much do sequential Bayesian beliefs change fair-value error and P\&L dispersion relative to a frozen belief?
 \item What are the consequences of underestimating or overestimating $\alpha$?
 \item How accurately can a finite-grid joint posterior separate value from information intensity?
-\item How does a full-history filter behave after the stationarity assumption fails, compared with finite-memory estimators?
+\item How do full-history, rolling-window, and factorized HMM filters compare on both $\alpha$ adaptation and state-inference accuracy after a regime switch?
 \item In a separate quote-sensitive execution model, how does inventory skew alter position exposure and P\&L dispersion?
-\item Once fill probability responds to quote distance, does the tested spread grid produce an interior profit maximum?
+\item Once fill probability responds to quote distance, does the tested spread grid produce an interior profit maximum near the risk-neutral benchmark $1/k$?
+\item How does price-elastic noise demand alter the misspecification P\&L surface and the realized informed share of fills?
+\item How does a time-varying Avellaneda-Stoikov benchmark compare with constant-skew and unskewed quotes under CARA certainty equivalents?
 \end{enumerate}
 
 \subsection{Monte Carlo protocol}
@@ -381,15 +403,15 @@ The true informed-trader probability rises from $0.05$ to $0.40$ after 100 trade
 \label{fig:regime-alpha}
 \end{figure}
 
-The 20-trade window reaches the stability criterion on \RollingReachRate\ of paths and, conditional on reaching it, has a median delay of \RollingMedianDelay\ trades. Its mean post-switch absolute error is \RollingPostMae. The full-history filter reaches the same criterion on only \FullHistoryReachRate\ of paths and has post-switch error \FullHistoryPostMae.
+The 20-trade window reaches the stability criterion on \RollingReachRate\ of paths with median delay \RollingMedianDelay\ trades and post-switch MAE \RollingPostMae, compared with \FullHistoryReachRate\ and \FullHistoryPostMae\ for the full-history filter. However, discarding old trades also forgets evidence about the persistent terminal value $V$, raising rolling-20's fair-value RMSE to \RollingTwentyRmse. The factorized HMM filter ($\eta=0.03$) adapts on \HmmFastReachRate\ of paths (median delay \HmmFastMedianDelay\ trades, post-switch MAE \HmmFastPostMae) while preserving full state memory and achieving a lower fair-value RMSE of \HmmFastRmse.
 
 \begin{table}[H]
 \centering
-\caption{Adaptation after the regime change. Delay is reported only for paths satisfying the five-observation stability rule.}
+\caption{Adaptation and state-inference accuracy after the regime change. Delay is reported only for paths satisfying the five-observation stability rule.}
 \label{tab:regime}
-\begin{tabular}{lccc}
+\begin{tabular}{lcccc}
 \toprule
-Estimator & Reach rate & Median delay & Post-switch MAE \\
+Estimator & Reach rate & Median delay & Post-switch MAE & Fair-value RMSE \\
 \midrule
 \RegimeRows
 \bottomrule
@@ -398,12 +420,30 @@ Estimator & Reach rate & Median delay & Post-switch MAE \\
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.78\textwidth]{11_regime_post_switch_error.pdf}
-\caption{Mean post-switch error across full-history and rolling estimators.}
+\includegraphics[width=0.80\textwidth]{11_regime_post_switch_error.pdf}
+\caption{Post-switch $\alpha$ error versus fair-value RMSE across full-history, rolling, and factorized HMM estimators.}
 \label{fig:regime-error}
 \end{figure}
 
-Short memory adapts because old observations leave the sample. The same forgetting increases sampling variability. The 20-trade window performs well for this particular jump, horizon, grid, and tolerance; it is not a generally optimal regime filter.
+Short memory adapts because old observations leave the sample, but rolling windows confound forgetting $\alpha$ with forgetting $V$. Factorizing the transition separates the two roles cleanly while still requiring a hazard hyperparameter $\eta$.
+
+\subsection{Price-elastic execution and endogenous adverse selection}
+
+Introducing elastic noise demand ($k=0.35$) removes the forced-execution guarantee that wider quotes earn mechanical profit. At $\alpha=0.20$, naive correctly specified quoting ($\widehat{\alpha}=0.20$) yields mean terminal P\&L of \ElasticDiagPnl\ because price-sensitive noise traders balk while informed traders still execute. Raising $\widehat{\alpha}$ to $0.50$ shrinks the execution rate to \ElasticOverFillRate\ and pushes the realized informed share of fills up to \ElasticOverShare, leaving mean terminal P\&L at \ElasticOverPnl.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.76\textwidth]{16_elastic_misspecification_pnl.pdf}
+\caption{Mean terminal P\&L under price-elastic noise execution ($k=0.35$).}
+\label{fig:elastic-pnl}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\textwidth]{17_elastic_adverse_selection.pdf}
+\caption{Realized informed share and execution rate at $\alpha=0.20$ as quotes widen under elastic noise demand.}
+\label{fig:elastic-selection}
+\end{figure}
 
 \section{Discussion}
 
@@ -507,7 +547,24 @@ Once fills depend on quote distance, a wider market is no longer mechanically be
 \label{fig:quote-fills}
 \end{figure}
 
-The interior maximum is a property of the imposed fill curve, volatility, horizon, and parameter grid. It is not an estimate of a real-market optimal spread.
+The interior maximum is a property of the imposed fill curve, volatility, horizon, and parameter grid; for zero risk aversion and zero skew, expected one-step spread revenue $\delta A_0 e^{-k\delta}$ peaks analytically at $\delta^*=1/k\approx 0.909$. It is not an estimate of a real-market optimal spread.
+
+\subsection*{Avellaneda-Stoikov analytical benchmark}
+
+To benchmark the constant-skew heuristic against optimal control in the same discrete-time environment, the repository also evaluates the Avellaneda-Stoikov \cite{avellaneda_stoikov_2008} reservation price and half-spread
+\begin{equation}
+r_t=S_t-q_t\gamma\sigma^2(T-t),
+\qquad
+\delta_t^*=\frac{1}{2}\gamma\sigma^2(T-t)+\frac{1}{\gamma}\ln\!\left(1+\frac{\gamma}{k}\right),
+\end{equation}
+alongside a midpoint-matched constant-skew policy and an unskewed risk-neutral policy ($\delta=1/k,\ \beta=0$). Policies are compared under the CARA certainty equivalent $-\frac{1}{\gamma}\ln E[e^{-\gamma W_T}]$ using common random numbers. At $\gamma=0.01$, Avellaneda-Stoikov reduces P\&L standard deviation from \UnskewedSdGammaOne\ to \AsSdGammaOne\ and raises the CARA certainty equivalent from \UnskewedCeGammaOne\ to \AsCeGammaOne\ (with the midpoint-matched constant-skew policy at \ConstSkewCeGammaOne).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\textwidth]{18_avellaneda_stoikov_frontier.pdf}
+\caption{CARA certainty equivalent across risk-aversion levels for Avellaneda-Stoikov, matched constant-skew, and unskewed risk-neutral quoting.}
+\label{fig:as-frontier}
+\end{figure}
 
 \begin{thebibliography}{9}
 

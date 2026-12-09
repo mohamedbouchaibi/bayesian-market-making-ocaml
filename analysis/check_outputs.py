@@ -20,6 +20,8 @@ REQUIRED_FILES = {
     "regime_adaptation.csv",
     "inventory_tradeoff.csv",
     "quote_distance.csv",
+    "elastic_misspecification.csv",
+    "avellaneda_stoikov.csv",
     "run_manifest.csv",
 }
 
@@ -49,7 +51,7 @@ def main() -> None:
 
     manifest = pd.read_csv(args.input / "run_manifest.csv").set_index("field")["value"]
     profile = str(manifest.get("profile", "unknown"))
-    demand(str(manifest.get("experiment_count", "")) == "8", "manifest experiment count is stale")
+    demand(str(manifest.get("experiment_count", "")) == "10", "manifest experiment count is stale")
 
     spread = pd.read_csv(args.input / "spread_validation.csv")
     check_numeric_frame(spread, "spread_validation")
@@ -124,6 +126,20 @@ def main() -> None:
         < adaptation_index.loc["full-history", "mean_post_switch_alpha_mae"],
         "rolling regime estimator failed to improve post-switch error",
     )
+    demand(
+        {"hmm-0.01", "hmm-0.03"}.issubset(adaptation_index.index),
+        "missing factorized HMM regime estimators",
+    )
+    demand(
+        adaptation_index.loc["hmm-0.03", "mean_post_switch_alpha_mae"]
+        < adaptation_index.loc["full-history", "mean_post_switch_alpha_mae"],
+        "HMM regime estimator failed to improve post-switch error",
+    )
+    demand(
+        adaptation_index.loc["hmm-0.03", "mean_fair_value_rmse"]
+        < adaptation_index.loc["rolling-20", "mean_fair_value_rmse"],
+        "factorized HMM should retain lower fair-value RMSE than rolling-20",
+    )
 
     inventory = pd.read_csv(args.input / "inventory_tradeoff.csv")
     check_numeric_frame(inventory, "inventory_tradeoff")
@@ -140,6 +156,46 @@ def main() -> None:
     demand(np.all(np.diff(sorted_quotes["mean_fill_count"]) < 0.0), "fill count is not decreasing with quote distance")
     best_slot = int(np.argmax(sorted_quotes["mean_pnl"].to_numpy()))
     demand(0 < best_slot < len(sorted_quotes) - 1, "quote-distance optimum fell on a grid boundary")
+
+    elastic = pd.read_csv(args.input / "elastic_misspecification.csv")
+    check_numeric_frame(elastic, "elastic_misspecification")
+    demand(not elastic.duplicated(["true_alpha", "assumed_alpha"]).any(), "duplicate elastic misspecification cells")
+    elastic_gap = np.abs(
+        elastic["mean_pnl"]
+        - elastic["mean_informed_flow_pnl"]
+        - elastic["mean_noise_flow_pnl"]
+    )
+    demand(np.max(elastic_gap) < 1e-8, "elastic P&L attribution does not reconcile")
+    demand(elastic["mean_fill_rate"].between(0.0, 1.0).all(), "elastic fill rate left [0, 1]")
+    demand(
+        (elastic["realized_informed_share"] > elastic["true_alpha"] - 0.03).all(),
+        "elastic noise balking should not reduce realized informed share well below nominal alpha",
+    )
+    at_twenty_elastic = elastic[elastic["true_alpha"] == 0.20].sort_values("assumed_alpha")
+    demand(
+        at_twenty_elastic.iloc[-1]["mean_fill_rate"] < at_twenty_elastic.iloc[0]["mean_fill_rate"],
+        "wider quotes should reduce fill rate under elastic demand",
+    )
+
+    as_frame = pd.read_csv(args.input / "avellaneda_stoikov.csv")
+    check_numeric_frame(as_frame, "avellaneda_stoikov")
+    demand(
+        {"avellaneda-stoikov", "constant-skew-matched", "symmetric-risk-neutral"}.issubset(
+            set(as_frame["policy"])
+        ),
+        "missing Avellaneda-Stoikov benchmark policies",
+    )
+    high_gamma = as_frame[as_frame["risk_aversion"] == 0.01].set_index("policy")
+    demand(
+        high_gamma.loc["avellaneda-stoikov", "sd_pnl"]
+        < high_gamma.loc["symmetric-risk-neutral", "sd_pnl"],
+        "Avellaneda-Stoikov failed to reduce P&L dispersion relative to unskewed baseline",
+    )
+    demand(
+        high_gamma.loc["avellaneda-stoikov", "cara_ce"]
+        > high_gamma.loc["symmetric-risk-neutral", "cara_ce"],
+        "Avellaneda-Stoikov failed to improve CARA certainty equivalent at gamma=0.01",
+    )
 
     print(
         f"output checks passed ({profile} profile, engine={manifest.get('engine', 'unknown')}, "

@@ -230,12 +230,33 @@ def regime_plots(csv_dir: Path, figure_dir: Path) -> None:
     save_figure(figure_dir, "10_regime_alpha_estimate")
 
     adaptation = pd.read_csv(csv_dir / "regime_adaptation.csv")
-    plt.figure(figsize=(7.2, 4.5))
     readable_names = adaptation["strategy"].str.replace("-", " ").str.title()
-    plt.bar(readable_names, adaptation["mean_post_switch_alpha_mae"])
-    plt.ylabel(r"Mean post-switch absolute error in $\alpha$")
-    plt.title("Shorter windows adapt faster but discard evidence")
-    plt.xticks(rotation=15, ha="right")
+    x_pos = np.arange(len(adaptation))
+    width = 0.38
+    _fig, ax1 = plt.subplots(figsize=(7.6, 4.6))
+    ax1.bar(
+        x_pos - width / 2,
+        adaptation["mean_post_switch_alpha_mae"],
+        width=width,
+        label=r"Post-switch $\alpha$ MAE",
+    )
+    ax1.set_ylabel(r"Mean post-switch absolute error in $\alpha$")
+    ax1.set_xticks(x_pos)
+    ax1.set_xticklabels(readable_names, rotation=18, ha="right")
+    ax2 = ax1.twinx()
+    ax2.bar(
+        x_pos + width / 2,
+        adaptation["mean_fair_value_rmse"],
+        width=width,
+        color="tab:orange",
+        alpha=0.82,
+        label="Fair-value RMSE",
+    )
+    ax2.set_ylabel("Mean fair-value RMSE")
+    ax1.set_title("Regime adaptation vs. state-inference accuracy")
+    handles1, labels1 = ax1.get_legend_handles_labels()
+    handles2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(handles1 + handles2, labels1 + labels2, frameon=False, loc="upper right")
     save_figure(figure_dir, "11_regime_post_switch_error")
 
 
@@ -293,6 +314,63 @@ def quote_distance_plots(csv_dir: Path, figure_dir: Path) -> None:
     save_figure(figure_dir, "15_quote_distance_fills")
 
 
+def elastic_plots(csv_dir: Path, figure_dir: Path) -> None:
+    elastic = pd.read_csv(csv_dir / "elastic_misspecification.csv")
+    heatmap(
+        elastic,
+        value_column="mean_pnl",
+        title="Terminal P&L under price-elastic noise execution",
+        label="Mean terminal P&L",
+        stem="16_elastic_misspecification_pnl",
+        figure_dir=figure_dir,
+    )
+
+    at_twenty = elastic[elastic["true_alpha"] == 0.20].sort_values("assumed_alpha")
+    fig, ax1 = plt.subplots(figsize=(7.4, 4.5))
+    ax1.plot(
+        at_twenty["assumed_alpha"],
+        at_twenty["realized_informed_share"],
+        marker="o",
+        label="Realized informed fill share",
+    )
+    ax1.axhline(0.20, linestyle="--", linewidth=1, label=r"Nominal $\alpha = 0.20$")
+    ax1.set_xlabel(r"Assumed $\widehat{\alpha}$")
+    ax1.set_ylabel("Informed share of executed fills")
+    ax2 = ax1.twinx()
+    ax2.plot(
+        at_twenty["assumed_alpha"],
+        at_twenty["mean_fill_rate"],
+        marker="s",
+        color="tab:orange",
+        label="Overall fill rate",
+    )
+    ax2.set_ylabel("Execution rate per arrival")
+    ax1.set_title("Wider quotes repel noise traders and amplify adverse selection")
+    h1, l1 = ax1.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax1.legend(h1 + h2, l1 + l2, frameon=False, loc="center right")
+    save_figure(figure_dir, "17_elastic_adverse_selection")
+
+
+def avellaneda_stoikov_plots(csv_dir: Path, figure_dir: Path) -> None:
+    as_frame = pd.read_csv(csv_dir / "avellaneda_stoikov.csv")
+    plt.figure(figsize=(7.4, 4.5))
+    for policy_name, policy_slice in as_frame.groupby("policy"):
+        ordered = policy_slice.sort_values("risk_aversion")
+        plt.plot(
+            ordered["risk_aversion"],
+            ordered["cara_ce"],
+            marker="o",
+            label=policy_name.replace("-", " ").title(),
+        )
+    plt.xscale("log")
+    plt.xlabel(r"CARA risk-aversion coefficient $\gamma$")
+    plt.ylabel("CARA certainty equivalent")
+    plt.title("Avellaneda-Stoikov benchmark vs. constant-skew and unskewed quotes")
+    plt.legend(frameon=False)
+    save_figure(figure_dir, "18_avellaneda_stoikov_frontier")
+
+
 def latex_command(name: str, value: str) -> str:
     return rf"\newcommand{{\{name}}}{{{value}}}"
 
@@ -307,6 +385,8 @@ def write_report_assets(csv_dir: Path, report_dir: Path) -> None:
     regime = pd.read_csv(csv_dir / "regime_adaptation.csv")
     inventory = pd.read_csv(csv_dir / "inventory_tradeoff.csv")
     distance = pd.read_csv(csv_dir / "quote_distance.csv")
+    elastic = pd.read_csv(csv_dir / "elastic_misspecification.csv")
+    as_frame = pd.read_csv(csv_dir / "avellaneda_stoikov.csv")
     manifest = pd.read_csv(csv_dir / "run_manifest.csv").set_index("field")["value"]
 
     spread_error = np.max(np.abs(spread["simulated_spread"] - spread["theoretical_spread"]))
@@ -332,6 +412,14 @@ def write_report_assets(csv_dir: Path, report_dir: Path) -> None:
     mean_alpha_mae = joint["alpha_mae"].mean()
     full_history = regime[regime["strategy"] == "full-history"].iloc[0]
     rolling_twenty = regime[regime["strategy"] == "rolling-20"].iloc[0]
+    hmm_fast = regime[regime["strategy"] == "hmm-0.03"].iloc[0]
+    elastic_diag = elastic[
+        (elastic["true_alpha"] == 0.20) & (elastic["assumed_alpha"] == 0.20)
+    ].iloc[0]
+    elastic_over = elastic[
+        (elastic["true_alpha"] == 0.20) & (elastic["assumed_alpha"] == 0.50)
+    ].iloc[0]
+    as_gamma = as_frame[as_frame["risk_aversion"] == 0.01].set_index("policy")
     flat_inventory = inventory[inventory["inventory_skew"] == 0.0].iloc[0]
     skew_inventory = inventory[inventory["inventory_skew"] == 0.10].iloc[0]
     inventory_drop = 100 * (
@@ -364,6 +452,23 @@ def write_report_assets(csv_dir: Path, report_dir: Path) -> None:
         latex_command("RollingPostMae", f"{rolling_twenty['mean_post_switch_alpha_mae']:.3f}"),
         latex_command("FullHistoryReachRate", f"{100 * full_history['reach_rate']:.1f}\\%"),
         latex_command("FullHistoryPostMae", f"{full_history['mean_post_switch_alpha_mae']:.3f}"),
+        latex_command("HmmFastReachRate", f"{100 * hmm_fast['reach_rate']:.1f}\\%"),
+        latex_command(
+            "HmmFastMedianDelay",
+            "--" if pd.isna(hmm_fast["median_adaptation_delay"]) else f"{hmm_fast['median_adaptation_delay']:.0f}",
+        ),
+        latex_command("HmmFastPostMae", f"{hmm_fast['mean_post_switch_alpha_mae']:.3f}"),
+        latex_command("HmmFastRmse", f"{hmm_fast['mean_fair_value_rmse']:.2f}"),
+        latex_command("RollingTwentyRmse", f"{rolling_twenty['mean_fair_value_rmse']:.2f}"),
+        latex_command("ElasticDiagPnl", f"{elastic_diag['mean_pnl']:.2f}"),
+        latex_command("ElasticOverPnl", f"{elastic_over['mean_pnl']:.2f}"),
+        latex_command("ElasticOverShare", f"{100 * elastic_over['realized_informed_share']:.1f}\\%"),
+        latex_command("ElasticOverFillRate", f"{100 * elastic_over['mean_fill_rate']:.1f}\\%"),
+        latex_command("AsCeGammaOne", f"{as_gamma.loc['avellaneda-stoikov', 'cara_ce']:.2f}"),
+        latex_command("ConstSkewCeGammaOne", f"{as_gamma.loc['constant-skew-matched', 'cara_ce']:.2f}"),
+        latex_command("UnskewedCeGammaOne", f"{as_gamma.loc['symmetric-risk-neutral', 'cara_ce']:.2f}"),
+        latex_command("AsSdGammaOne", f"{as_gamma.loc['avellaneda-stoikov', 'sd_pnl']:.2f}"),
+        latex_command("UnskewedSdGammaOne", f"{as_gamma.loc['symmetric-risk-neutral', 'sd_pnl']:.2f}"),
         latex_command("InventoryExposureDrop", f"{inventory_drop:.1f}\\%"),
         latex_command("InventoryRiskDrop", f"{risk_drop:.1f}\\%"),
         latex_command("InventoryMeanPnlDrop", f"{mean_pnl_drop:.1f}\\%"),
@@ -403,7 +508,8 @@ def write_report_assets(csv_dir: Path, report_dir: Path) -> None:
         )
         regime_rows.append(
             f"{regime_row['strategy'].replace('-', ' ')} & {100 * regime_row['reach_rate']:.1f}\\% & "
-            f"{median_delay} & {regime_row['mean_post_switch_alpha_mae']:.3f} \\\\"
+            f"{median_delay} & {regime_row['mean_post_switch_alpha_mae']:.3f} & "
+            f"{regime_row['mean_fair_value_rmse']:.2f} \\\\"
         )
     regime_macro = "\\newcommand{\\RegimeRows}{%\n" + "\n".join(regime_rows) + "\n}\n"
     (report_dir / "regime_table_rows.tex").write_text(regime_macro, encoding="utf-8")
@@ -424,6 +530,8 @@ def main() -> None:
     regime_plots(args.input, args.output)
     inventory_plots(args.input, args.output)
     quote_distance_plots(args.input, args.output)
+    elastic_plots(args.input, args.output)
+    avellaneda_stoikov_plots(args.input, args.output)
     write_report_assets(args.input, args.report_dir)
     print(f"wrote figures to {args.output}")
 

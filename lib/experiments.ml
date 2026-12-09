@@ -588,6 +588,10 @@ let regime_change ~seed ~output_dir ~quick =
           "mean_adaptation_delay";
           "median_adaptation_delay";
           "mean_post_switch_alpha_mae";
+          "mean_pre_switch_alpha_mae";
+          "mean_fair_value_rmse";
+          "mean_pnl";
+          "sd_pnl";
         ];
       ]
   in
@@ -613,6 +617,16 @@ let regime_change ~seed ~output_dir ~quick =
         fun () ->
           Strategy.rolling_joint ~prior_high:baseline_market.prior_high
             ~alpha_grid:candidate_grid ~window:100 );
+      ( "hmm-0.01",
+        0,
+        fun () ->
+          Strategy.hmm_joint ~prior_high:baseline_market.prior_high
+            ~alpha_grid:candidate_grid ~switch_hazard:0.01 );
+      ( "hmm-0.03",
+        0,
+        fun () ->
+          Strategy.hmm_joint ~prior_high:baseline_market.prior_high
+            ~alpha_grid:candidate_grid ~switch_hazard:0.03 );
     ]
   in
 
@@ -628,10 +642,18 @@ let regime_change ~seed ~output_dir ~quick =
       in
       let adaptation_delays = Array.make run_size.regime_paths (-1) in
       let post_switch_mae = Array.make run_size.regime_paths 0.0 in
+      let pre_switch_mae = Array.make run_size.regime_paths 0.0 in
+      let rmse_samples = Array.make run_size.regime_paths 0.0 in
+      let pnl_samples = Array.make run_size.regime_paths 0.0 in
 
       Array.iteri
         (fun path_no tape ->
+          let terminal_value =
+            Domain.value_of_fundamental baseline_market tape.fundamental
+          in
           let active_strategy = ref (make_strategy ()) in
+          let live_account = ref Information_sim.empty_account in
+          let squared_error_pile = ref 0.0 in
           let snapshot trade_no =
             alpha_by_trade.(trade_no).(path_no) <-
               Strategy.alpha_estimate !active_strategy;
@@ -641,15 +663,35 @@ let regime_change ~seed ~output_dir ~quick =
           snapshot 0;
           Array.iteri
             (fun trade_slot arrival ->
+              let belief_before = Strategy.belief_high !active_strategy in
+              let fair_before =
+                Binary_model.fair_value baseline_market belief_before
+              in
+              let live_quote = Strategy.quote baseline_market !active_strategy in
+              squared_error_pile :=
+                !squared_error_pile +. ((fair_before -. terminal_value) ** 2.0);
+              live_account :=
+                Information_sim.execute_fill !live_account
+                  ~customer_side:arrival.side live_quote;
               active_strategy := Strategy.observe !active_strategy arrival.side;
               snapshot (trade_slot + 1))
             tape.arrivals;
+          rmse_samples.(path_no) <-
+            sqrt (!squared_error_pile /. float_of_int run_size.regime_trades);
+          pnl_samples.(path_no) <-
+            Information_sim.settle !live_account ~terminal_value;
           let path_estimates =
             Array.init (run_size.regime_trades + 1) (fun trade_no ->
                 alpha_by_trade.(trade_no).(path_no))
           in
           adaptation_delays.(path_no) <-
             first_stable_time path_estimates ~switch_after ~target:alpha_after;
+          let pre_error = ref 0.0 in
+          for trade_no = 1 to switch_after do
+            pre_error :=
+              !pre_error +. abs_float (path_estimates.(trade_no) -. alpha_before)
+          done;
+          pre_switch_mae.(path_no) <- !pre_error /. float_of_int switch_after;
           let running_error = ref 0.0 in
           let post_count = run_size.regime_trades - switch_after in
           for trade_no = switch_after + 1 to run_size.regime_trades do
@@ -663,7 +705,7 @@ let regime_change ~seed ~output_dir ~quick =
       Array.iteri
         (fun trade_no alpha_slice ->
           let true_alpha =
-            if trade_no < switch_after then alpha_before else alpha_after
+            if trade_no <= switch_after then alpha_before else alpha_after
           in
           curve_rows :=
             [
@@ -695,6 +737,7 @@ let regime_change ~seed ~output_dir ~quick =
         if Array.length reached = 0 then nan
         else reached |> Array.map float_of_int |> Stats.quantile 0.5
       in
+      let pnl_summary = Stats.summarise pnl_samples in
       adaptation_rows :=
         [
           strategy_name;
@@ -703,6 +746,10 @@ let regime_change ~seed ~output_dir ~quick =
           float_cell mean_delay;
           float_cell median_delay;
           float_cell (Stats.mean post_switch_mae);
+          float_cell (Stats.mean pre_switch_mae);
+          float_cell (Stats.mean rmse_samples);
+          float_cell pnl_summary.mean;
+          float_cell pnl_summary.standard_deviation;
         ]
         :: !adaptation_rows)
     candidates;
@@ -834,6 +881,211 @@ let quote_distance ~seed ~output_dir ~quick =
   Csv_writer.write (output_path output_dir "quote_distance.csv")
     (List.rev !csv_rows)
 
+let elastic_misspecification ~seed ~output_dir ~quick =
+  let run_size = workload ~quick in
+  let rng = Random_tools.seeded ~seed ~salt:909 in
+  let elasticity = 0.35 in
+  let csv_rows =
+    ref
+      [
+        [
+          "true_alpha";
+          "assumed_alpha";
+          "elasticity";
+          "mean_pnl";
+          "sd_pnl";
+          "p05_pnl";
+          "mean_fair_value_rmse";
+          "mean_informed_flow_pnl";
+          "mean_noise_flow_pnl";
+          "mean_fill_rate";
+          "realized_informed_share";
+          "theoretical_one_trade_pnl";
+          "mean_spread";
+        ];
+      ]
+  in
+
+  Array.iter
+    (fun true_alpha ->
+      let tapes =
+        Array.init run_size.misspec_episodes (fun _episode_no ->
+            Order_tape.generate ~rng ~alpha:true_alpha
+              ~trade_count:run_size.information_trades ())
+      in
+      Array.iter
+        (fun assumed_alpha ->
+          let episode_count = Array.length tapes in
+          let pnl_samples = Array.make episode_count 0.0 in
+          let rmse_samples = Array.make episode_count 0.0 in
+          let informed_pnl_samples = Array.make episode_count 0.0 in
+          let noise_pnl_samples = Array.make episode_count 0.0 in
+          let fill_rate_samples = Array.make episode_count 0.0 in
+          let spread_samples = Array.make episode_count 0.0 in
+          let total_fills = ref 0 in
+          let total_informed_fills = ref 0 in
+          Array.iteri
+            (fun episode_no tape ->
+              let exec_rng =
+                Random.State.make [| seed; 910; episode_no |]
+              in
+              let episode =
+                Elastic_sim.run ~rng:exec_rng ~market:baseline_market ~tape
+                  ~starting_strategy:
+                    (Strategy.bayesian ~prior_high:baseline_market.prior_high
+                       ~assumed_alpha)
+                  ~elasticity
+              in
+              pnl_samples.(episode_no) <- episode.terminal_wealth;
+              rmse_samples.(episode_no) <- episode.fair_value_rmse;
+              informed_pnl_samples.(episode_no) <- episode.informed_flow_pnl;
+              noise_pnl_samples.(episode_no) <- episode.noise_flow_pnl;
+              fill_rate_samples.(episode_no) <- episode.fill_rate;
+              spread_samples.(episode_no) <- episode.mean_quoted_spread;
+              total_fills := !total_fills + episode.fill_count;
+              total_informed_fills :=
+                !total_informed_fills + episode.informed_fill_count)
+            tapes;
+          let pnl = Stats.summarise pnl_samples in
+          let realized_share =
+            if !total_fills = 0 then 0.0
+            else float_of_int !total_informed_fills /. float_of_int !total_fills
+          in
+          let theoretical_one_trade =
+            Elastic_sim.one_trade_expected_pnl ~market:baseline_market
+              ~true_alpha ~assumed_alpha ~elasticity
+          in
+          csv_rows :=
+            [
+              float_cell true_alpha;
+              float_cell assumed_alpha;
+              float_cell elasticity;
+              float_cell pnl.mean;
+              float_cell pnl.standard_deviation;
+              float_cell pnl.p05;
+              float_cell (Stats.mean rmse_samples);
+              float_cell (Stats.mean informed_pnl_samples);
+              float_cell (Stats.mean noise_pnl_samples);
+              float_cell (Stats.mean fill_rate_samples);
+              float_cell realized_share;
+              float_cell theoretical_one_trade;
+              float_cell (Stats.mean spread_samples);
+            ]
+            :: !csv_rows)
+        study_alphas)
+    study_alphas;
+
+  Csv_writer.write (output_path output_dir "elastic_misspecification.csv")
+    (List.rev !csv_rows)
+
+let avellaneda_stoikov ~seed ~output_dir ~quick =
+  let run_size = workload ~quick in
+  let volatility = 0.45 in
+  let base_fill = 0.80 in
+  let fill_decay = 1.10 in
+  let step_count = run_size.inventory_steps in
+  let gamma_grid = [| 0.001; 0.002; 0.005; 0.01; 0.02; 0.05 |] in
+  let csv_rows =
+    ref
+      [
+        [
+          "risk_aversion";
+          "policy";
+          "mean_pnl";
+          "sd_pnl";
+          "p05_pnl";
+          "cara_ce";
+          "mean_max_abs_inventory";
+          "mean_abs_final_inventory";
+          "mean_fill_count";
+        ];
+      ]
+  in
+
+  let record_policy ~risk_aversion ~policy_name ~run_one =
+    let pnl_samples = Array.make run_size.inventory_episodes 0.0 in
+    let max_inv_samples = Array.make run_size.inventory_episodes 0.0 in
+    let final_inv_samples = Array.make run_size.inventory_episodes 0.0 in
+    let fill_samples = Array.make run_size.inventory_episodes 0.0 in
+    for episode_no = 0 to run_size.inventory_episodes - 1 do
+      let rng = Random.State.make [| seed; 1010; episode_no |] in
+      let episode = run_one rng in
+      pnl_samples.(episode_no) <- episode.Inventory_sim.terminal_wealth;
+      max_inv_samples.(episode_no) <-
+        float_of_int episode.Inventory_sim.max_abs_inventory;
+      final_inv_samples.(episode_no) <-
+        float_of_int (abs episode.Inventory_sim.final_inventory);
+      fill_samples.(episode_no) <- float_of_int episode.Inventory_sim.fill_count
+    done;
+    let pnl = Stats.summarise pnl_samples in
+    let cara_ce =
+      Inventory_sim.cara_certainty_equivalent ~risk_aversion pnl_samples
+    in
+    csv_rows :=
+      [
+        float_cell risk_aversion;
+        policy_name;
+        float_cell pnl.mean;
+        float_cell pnl.standard_deviation;
+        float_cell pnl.p05;
+        float_cell cara_ce;
+        float_cell (Stats.mean max_inv_samples);
+        float_cell (Stats.mean final_inv_samples);
+        float_cell (Stats.mean fill_samples);
+      ]
+      :: !csv_rows
+  in
+
+  Array.iter
+    (fun risk_aversion ->
+      let mid_horizon = 0.5 *. float_of_int step_count in
+      let variance_half = volatility *. volatility *. mid_horizon in
+      let matched_skew = risk_aversion *. variance_half in
+      let matched_half_spread =
+        (0.5 *. risk_aversion *. variance_half)
+        +. (log (1.0 +. (risk_aversion /. fill_decay)) /. risk_aversion)
+      in
+      let rn_half_spread = Inventory_sim.risk_neutral_half_spread ~fill_decay in
+      record_policy ~risk_aversion ~policy_name:"avellaneda-stoikov"
+        ~run_one:(fun rng ->
+          Inventory_sim.run_avellaneda_stoikov_episode ~rng
+            {
+              start_mid = 100.0;
+              step_count;
+              volatility;
+              base_fill;
+              fill_decay;
+              risk_aversion;
+            });
+      record_policy ~risk_aversion ~policy_name:"constant-skew-matched"
+        ~run_one:(fun rng ->
+          Inventory_sim.run_episode ~rng
+            {
+              start_mid = 100.0;
+              step_count;
+              volatility;
+              half_spread = matched_half_spread;
+              base_fill;
+              fill_decay;
+              inventory_skew = matched_skew;
+            });
+      record_policy ~risk_aversion ~policy_name:"symmetric-risk-neutral"
+        ~run_one:(fun rng ->
+          Inventory_sim.run_episode ~rng
+            {
+              start_mid = 100.0;
+              step_count;
+              volatility;
+              half_spread = rn_half_spread;
+              base_fill;
+              fill_decay;
+              inventory_skew = 0.0;
+            }))
+    gamma_grid;
+
+  Csv_writer.write (output_path output_dir "avellaneda_stoikov.csv")
+    (List.rev !csv_rows)
+
 let write_manifest ~seed ~output_dir ~quick =
   let scale = if quick then "quick" else "full" in
   Csv_writer.write (output_path output_dir "run_manifest.csv")
@@ -842,7 +1094,7 @@ let write_manifest ~seed ~output_dir ~quick =
       [ "seed"; string_of_int seed ];
       [ "profile"; scale ];
       [ "engine"; "ocaml" ];
-      [ "experiment_count"; "8" ];
+      [ "experiment_count"; "10" ];
     ]
 
 let run_all ~seed ~output_dir ~quick =
@@ -855,6 +1107,8 @@ let run_all ~seed ~output_dir ~quick =
   regime_change ~seed ~output_dir ~quick;
   inventory_tradeoff ~seed ~output_dir ~quick;
   quote_distance ~seed ~output_dir ~quick;
+  elastic_misspecification ~seed ~output_dir ~quick;
+  avellaneda_stoikov ~seed ~output_dir ~quick;
   write_manifest ~seed ~output_dir ~quick
 
 let run_named ~name ~seed ~output_dir ~quick =
@@ -870,5 +1124,8 @@ let run_named ~name ~seed ~output_dir ~quick =
   | "regime" | "regime-change" -> regime_change ~seed ~output_dir ~quick
   | "inventory" -> inventory_tradeoff ~seed ~output_dir ~quick
   | "quote-distance" -> quote_distance ~seed ~output_dir ~quick
+  | "elastic" | "elastic-misspecification" ->
+      elastic_misspecification ~seed ~output_dir ~quick
+  | "as" | "avellaneda-stoikov" -> avellaneda_stoikov ~seed ~output_dir ~quick
   | unfamiliar ->
       invalid_arg (Printf.sprintf "unknown experiment: %s" unfamiliar)

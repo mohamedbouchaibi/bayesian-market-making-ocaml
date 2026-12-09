@@ -70,7 +70,19 @@ The strategy places prior mass on a finite grid of possible `alpha` values and m
 
 ### Rolling joint Bayesian
 
-The joint posterior is rebuilt from the latest `w` observations. Old orders fall out of the window. The rule can respond to a regime change, though it gives up information and depends on a tuning choice that the full-history posterior does not require.
+The joint posterior is rebuilt from the latest `w` observations. Old orders fall out of the window. The rule can respond to a regime change, though it gives up evidence about both `alpha` and the persistent fundamental value `V`, increasing fair-value RMSE and P&L dispersion.
+
+### Factorized HMM joint Bayesian
+
+`Hmm_filter` keeps the terminal state `V` fixed while evolving `alpha_t` through a symmetric Markov transition with switch hazard `eta`. Propagating the `Low` and `High` rows independently preserves the marginal belief `P(V = High)` exactly prior to each trade while allowing `alpha_t` to adapt without throwing away earlier information about `V`.
+
+## Price-elastic execution extension
+
+`Elastic_sim` relaxes forced execution by letting arriving noise traders balk with probability `1 - exp(-k * max(0, distance))` while informed traders still execute whenever the posted quote leaves positive surplus. Under this rule, wider quotes repel noise flow faster than informed flow, raising the effective informed share of executed fills above the nominal arrival fraction `alpha`. The closed-form one-trade P&L identity provides an exact analytical oracle and eliminates the forced-execution artifact in which overestimating `alpha` appears mechanically profitable.
+
+## Avellaneda-Stoikov inventory benchmark
+
+`Inventory_sim` pairs the heuristic constant-skew policy with the closed-form Avellaneda-Stoikov reservation price `r_t = S_t - q_t * gamma * sigma^2 * (T - t)` and half-spread `delta_t = 0.5 * gamma * sigma^2 * (T - t) + (1 / gamma) * ln(1 + gamma / k)`, evaluated under the CARA certainty equivalent alongside a midpoint-matched constant-skew policy and the risk-neutral analytical optimum `delta* = 1 / k`.
 
 ## Why inventory uses a second environment
 

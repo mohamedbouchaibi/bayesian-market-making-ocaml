@@ -8,7 +8,8 @@ let () =
   let usage =
     "market-maker [experiment] [--seed N] [--out DIR] [--quick]\n\n\
      Experiments: all, spread-validation, price-discovery, strategy-comparison,\n\
-     misspecification, unknown-alpha, regime-change, inventory, quote-distance"
+     misspecification, unknown-alpha, regime-change, inventory, quote-distance,\n\
+     elastic-misspecification, avellaneda-stoikov"
   in
   let options =
     [

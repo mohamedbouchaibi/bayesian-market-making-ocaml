@@ -336,6 +336,183 @@ let () =
       check_close "mass" 1.0 (Joint_filter.total_mass filter);
       check_close "balanced state posterior" 0.5
         (Joint_filter.posterior_high filter));
+
+  run_test "hmm filter with zero switch hazard matches joint filter exactly" (fun () ->
+      let grid = [| 0.05; 0.10; 0.20; 0.40 |] in
+      let sequence = [ Buy; Buy; Sell; Buy; Sell; Buy; Buy ] in
+      let joint =
+        List.fold_left Joint_filter.update
+          (Joint_filter.create ~prior_high:0.42 ~alpha_grid:grid)
+          sequence
+      in
+      let hmm =
+        List.fold_left Hmm_filter.update
+          (Hmm_filter.create ~prior_high:0.42 ~alpha_grid:grid
+             ~switch_hazard:0.0)
+          sequence
+      in
+      check_close "mass" 1.0 (Hmm_filter.total_mass hmm);
+      check_close "posterior_high"
+        (Joint_filter.posterior_high joint)
+        (Hmm_filter.posterior_high hmm);
+      check_close "mean_alpha"
+        (Joint_filter.mean_alpha joint)
+        (Hmm_filter.mean_alpha hmm);
+      let jq = Joint_filter.quote market joint in
+      let hq = Hmm_filter.quote market hmm in
+      check_close "bid" jq.bid hq.bid;
+      check_close "ask" jq.ask hq.ask);
+
+  run_test "hmm filter adapts to a regime shift while keeping state posterior sharp" (fun () ->
+      let grid = [| 0.05; 0.10; 0.20; 0.30; 0.40; 0.50 |] in
+      let rng = Random.State.make [| 2026; 77 |] in
+      let tape =
+        Order_tape.generate_regime ~fundamental:High ~rng ~alpha_before:0.05
+          ~alpha_after:0.40 ~switch_after:80 ~trade_count:160 ()
+      in
+      let hmm =
+        Array.fold_left
+          (fun acc arrival -> Hmm_filter.update acc arrival.side)
+          (Hmm_filter.create ~prior_high:0.5 ~alpha_grid:grid
+             ~switch_hazard:0.02)
+          tape.arrivals
+      in
+      let joint =
+        Array.fold_left
+          (fun acc arrival -> Joint_filter.update acc arrival.side)
+          (Joint_filter.create ~prior_high:0.5 ~alpha_grid:grid)
+          tape.arrivals
+      in
+      check_close "hmm mass" 1.0 (Hmm_filter.total_mass hmm);
+      check_bool "hmm recovers high state"
+        (Hmm_filter.posterior_high hmm > 0.99);
+      check_bool "hmm moves alpha higher than stationary joint filter"
+        (Hmm_filter.mean_alpha hmm > Joint_filter.mean_alpha joint));
+
+  run_test "rolling filter two-list queue matches manual sliding window" (fun () ->
+      let grid = [| 0.10; 0.20; 0.40 |] in
+      let sides = [ Buy; Buy; Sell; Buy; Sell; Sell; Buy; Buy; Buy; Sell ] in
+      let filter =
+        List.fold_left Rolling_filter.update
+          (Rolling_filter.create ~prior_high:0.5 ~alpha_grid:grid ~window:4)
+          sides
+      in
+      (* Last 4 observations: Buy; Buy; Buy; Sell -> 3 buys, 1 sell *)
+      let expected =
+        Joint_filter.from_order_counts ~prior_high:0.5 ~alpha_grid:grid ~buys:3
+          ~sells:1
+      in
+      check_int "window count" 4 (Rolling_filter.observation_count filter);
+      check_close "posterior_high"
+        (Joint_filter.posterior_high expected)
+        (Rolling_filter.posterior_high filter);
+      check_close "mean_alpha"
+        (Joint_filter.mean_alpha expected)
+        (Rolling_filter.mean_alpha filter));
+
+  run_test "elastic simulator at zero elasticity matches forced execution exactly" (fun () ->
+      let rng_tape = Random.State.make [| 31415 |] in
+      let tape = Order_tape.generate ~rng:rng_tape ~alpha:0.25 ~trade_count:50 () in
+      let forced =
+        Information_sim.run ~market ~tape
+          ~starting_strategy:(Strategy.bayesian ~prior_high:0.5 ~assumed_alpha:0.20)
+          ~keep_trace:false
+      in
+      let elastic =
+        Elastic_sim.run ~rng:(Random.State.make [| 999 |]) ~market ~tape
+          ~starting_strategy:(Strategy.bayesian ~prior_high:0.5 ~assumed_alpha:0.20)
+          ~elasticity:0.0
+      in
+      check_int "all arrivals fill" 50 elastic.fill_count;
+      check_close "fill_rate" 1.0 elastic.fill_rate;
+      check_close "terminal_wealth" forced.terminal_wealth elastic.terminal_wealth;
+      check_close "fair_value_rmse" forced.fair_value_rmse elastic.fair_value_rmse;
+      check_close "informed_pnl" forced.informed_flow_pnl elastic.informed_flow_pnl;
+      check_close "noise_pnl" forced.noise_flow_pnl elastic.noise_flow_pnl);
+
+  run_test "elastic one-trade oracle matches Monte Carlo and boosts adverse selection" (fun () ->
+      let true_alpha = 0.20 in
+      let assumed_alpha = 0.30 in
+      let elasticity = 0.35 in
+      let expected_pnl =
+        Elastic_sim.one_trade_expected_pnl ~market ~true_alpha ~assumed_alpha
+          ~elasticity
+      in
+      let eff_share =
+        Elastic_sim.effective_informed_share ~alpha:true_alpha ~elasticity
+          ~half_spread:(10.0 *. assumed_alpha)
+      in
+      check_bool "elastic noise boosts effective informed share above alpha"
+        (eff_share > true_alpha);
+      let rng = Random.State.make [| 27182 |] in
+      let trials = 40_000 in
+      let pnl_total = ref 0.0 in
+      for _ = 1 to trials do
+        let tape = Order_tape.generate ~rng ~alpha:true_alpha ~trade_count:1 () in
+        let ep =
+          Elastic_sim.run ~rng ~market ~tape
+            ~starting_strategy:
+              (Strategy.bayesian ~prior_high:0.5 ~assumed_alpha)
+            ~elasticity
+        in
+        pnl_total := !pnl_total +. ep.terminal_wealth
+      done;
+      let simulated_mean = !pnl_total /. float_of_int trials in
+      check_close ~tolerance:0.15 "one-trade elastic P&L" expected_pnl
+        simulated_mean);
+
+  run_test "avellaneda-stoikov limits to 1/k at zero risk aversion and skews with inventory" (fun () ->
+      let rn_spread = Inventory_sim.risk_neutral_half_spread ~fill_decay:1.10 in
+      check_close "1/k" (1.0 /. 1.10) rn_spread;
+      let q_zero =
+        Inventory_sim.avellaneda_stoikov_quote ~mid:100.0 ~volatility:0.45
+          ~fill_decay:1.10 ~risk_aversion:0.0 ~time_remaining:100.0
+          ~inventory_units:5
+      in
+      check_close "rn bid" (100.0 -. rn_spread) q_zero.bid;
+      check_close "rn ask" (100.0 +. rn_spread) q_zero.ask;
+      let q_long =
+        Inventory_sim.avellaneda_stoikov_quote ~mid:100.0 ~volatility:0.45
+          ~fill_decay:1.10 ~risk_aversion:0.01 ~time_remaining:100.0
+          ~inventory_units:4
+      in
+      let q_flat =
+        Inventory_sim.avellaneda_stoikov_quote ~mid:100.0 ~volatility:0.45
+          ~fill_decay:1.10 ~risk_aversion:0.01 ~time_remaining:100.0
+          ~inventory_units:0
+      in
+      check_bool "long reservation shifts down" (q_long.bid < q_flat.bid);
+      check_bool "spread stays constant wrt inventory"
+        (abs_float ((q_long.ask -. q_long.bid) -. (q_flat.ask -. q_flat.bid))
+        < 1e-12);
+      let sample = [| -200.0; 50.0; 100.0; 120.0 |] in
+      let ce =
+        Inventory_sim.cara_certainty_equivalent ~risk_aversion:0.02 sample
+      in
+      check_bool "CARA CE is strictly below sample mean for risky sample"
+        (ce < Stats.mean sample && ce > -200.0));
+
+  run_test "bayes posterior satisfies martingale property in expectation" (fun () ->
+      let priors = [| 0.15; 0.35; 0.50; 0.72; 0.91 |] in
+      let alphas = [| 0.0; 0.15; 0.35; 0.60 |] in
+      Array.iter
+        (fun p ->
+          Array.iter
+            (fun alpha ->
+              let p_buy =
+                (p *. Binary_model.buy_chance ~alpha High)
+                +. ((1.0 -. p) *. Binary_model.buy_chance ~alpha Low)
+              in
+              let post_buy = Binary_model.posterior_high ~prior_high:p ~alpha Buy in
+              let post_sell =
+                Binary_model.posterior_high ~prior_high:p ~alpha Sell
+              in
+              let expected_post =
+                (p_buy *. post_buy) +. ((1.0 -. p_buy) *. post_sell)
+              in
+              check_close "E[p_{t+1}|F_t] = p_t" p expected_post)
+            alphas)
+        priors);
   match List.rev !failures with
   | [] -> Printf.printf "\nAll %d tests passed.\n%!" !tests_run
   | failed ->

@@ -74,16 +74,18 @@ At $`p = 1/2`$, this becomes $`E[\Pi_1] = (H-L)(\widehat{\alpha}-\alpha)/2`$. Po
 
 ## What is tested
 
-The repository studies eight groups of experiments:
+The repository studies ten groups of experiments:
 
 1. analytical spread validation against Monte Carlo conditional values;
 2. Bayesian price discovery from customer-side order direction;
 3. static versus sequential Bayesian quoting on identical order tapes;
 4. misspecification of the informed-trader probability;
 5. joint inference of terminal value and information intensity;
-6. adaptation after an abrupt change in information intensity;
+6. adaptation after an abrupt change in information intensity (full-history, rolling windows, and factorized HMM filters);
 7. inventory skew in a separate quote-sensitive execution model;
-8. the spread-volume trade-off once fill probability depends on quote distance.
+8. the spread-volume trade-off once fill probability depends on quote distance (with analytical risk-neutral optimum `1/k`);
+9. misspecification under price-elastic noise execution, isolating endogenous adverse-selection amplification;
+10. an Avellaneda-Stoikov analytical benchmark compared against midpoint-matched constant-skew and unskewed risk-neutral quoting via CARA certainty equivalents.
 
 The information and inventory environments are kept separate deliberately. In the information model, one order executes at every step, so changing the quote cannot change volume. Inventory control is only evaluated after a separate execution mechanism makes fills respond to price.
 

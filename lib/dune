@@ -8,8 +8,10 @@
   order_tape
   joint_filter
   rolling_filter
+  hmm_filter
   strategy
   information_sim
+  elastic_sim
   stats
   csv_writer
   inventory_sim

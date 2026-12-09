@@ -9,8 +9,8 @@ authors:
     affiliation: "Ecole polytechnique federale de Lausanne (EPFL)"
     email: moh.bouchaibi@gmail.com
 license: MIT
-repository-code: "https://github.com/mrb-eel/bayesian-market-making-ocaml"
-url: "https://github.com/mrb-eel/bayesian-market-making-ocaml"
+repository-code: "https://github.com/mohamedbouchaibi/bayesian-market-making-ocaml"
+url: "https://github.com/mohamedbouchaibi/bayesian-market-making-ocaml"
 keywords:
   - market making
   - market microstructure
@@ -26,4 +26,4 @@ preferred-citation:
     - family-names: Bouchaibi
       given-names: Mohamed Rayan
   year: 2026
-  url: "https://github.com/mrb-eel/bayesian-market-making-ocaml/blob/main/report/Bayesian_Market_Making_Report.pdf"
+  url: "https://github.com/mohamedbouchaibi/bayesian-market-making-ocaml/blob/main/report/Bayesian_Market_Making_Report.pdf"

@@ -1,6 +1,6 @@
 # Bayesian Market Making in OCaml
 
-[![CI](https://github.com/mrb-eel/bayesian-market-making-ocaml/actions/workflows/ci.yml/badge.svg)](https://github.com/mrb-eel/bayesian-market-making-ocaml/actions/workflows/ci.yml)
+[![CI](https://github.com/mohamedbouchaibi/bayesian-market-making-ocaml/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamedbouchaibi/bayesian-market-making-ocaml/actions/workflows/ci.yml)
 
 A reproducible computational study of market making under adverse selection. The project starts from a binary Glosten-Milgrom-style information model, derives competitive quotes analytically, and then uses simulation to study sequential Bayesian learning, parameter misspecification, unknown information intensity, regime change, and inventory risk.
 

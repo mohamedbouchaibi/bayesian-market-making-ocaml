@@ -1,6 +1,6 @@
 # Generated Results
 
-The checked-in reference files use seed `20260831`, the full workload, and the engine recorded in `data/run_manifest.csv`. See [`docs/REPRODUCIBILITY.md`](../docs/REPRODUCIBILITY.md) for the reproduction and attribution rules.
+The checked-in reference files use seed `20260831`, the full workload, and the engine recorded in `data/run_manifest.csv`. See [`REPRODUCIBILITY.md`](../REPRODUCIBILITY.md) for the reproduction and attribution rules.
 
 ## Data files
 
@@ -118,7 +118,7 @@ mean_spread
 
 ### `regime_change.csv`
 
-Time-series summaries for full-history and rolling joint filters:
+Time-series summaries for full-history, rolling, and regime-switching HMM joint filters:
 
 ```text
 strategy
@@ -133,7 +133,7 @@ median_spread
 
 ### `regime_adaptation.csv`
 
-Path-level adaptation performance after the information regime changes:
+Path-level adaptation, valuation, and P&L performance across the information regime switch:
 
 ```text
 strategy
@@ -141,7 +141,11 @@ window
 reach_rate
 mean_adaptation_delay
 median_adaptation_delay
+mean_pre_switch_alpha_mae
 mean_post_switch_alpha_mae
+mean_fair_value_rmse
+mean_pnl
+sd_pnl
 ```
 
 An estimator is counted as adapted once its alpha estimate stays within `0.10` of the new true value for five consecutive observations.
@@ -175,13 +179,49 @@ mean_fill_count
 mean_max_abs_inventory
 ```
 
+### `elastic_misspecification.csv`
+
+Price-elastic noise-demand misspecification study under exponential noise-trader balking `exp(-elasticity * half_spread)`:
+
+```text
+true_alpha
+assumed_alpha
+elasticity
+mean_pnl
+sd_pnl
+p05_pnl
+mean_fair_value_rmse
+mean_informed_flow_pnl
+mean_noise_flow_pnl
+mean_fill_rate
+realized_informed_share
+theoretical_one_trade_pnl
+mean_spread
+```
+
+### `avellaneda_stoikov.csv`
+
+Finite-horizon Avellaneda–Stoikov reservation-price and optimal-spread benchmark against midpoint-matched constant skew and unskewed risk-neutral quoting across `risk_aversion`:
+
+```text
+risk_aversion
+policy
+mean_pnl
+sd_pnl
+p05_pnl
+cara_ce
+mean_max_abs_inventory
+mean_abs_final_inventory
+mean_fill_count
+```
+
 ### `run_manifest.csv`
 
 Records the seed, workload profile, generating engine, and experiment count attached to the directory.
 
 ## Figures
 
-The `figures/` directory contains fifteen numbered figures, each in PDF and PNG. The paper imports the PDF versions; the repository front page uses PNG.
+The `figures/` directory contains eighteen numbered figures, each in PDF and PNG. The paper imports the PDF versions; the repository front page uses PNG.
 
 ```text
 01  theoretical and simulated informational spread
@@ -199,4 +239,7 @@ The `figures/` directory contains fifteen numbered figures, each in PDF and PNG.
 13  inventory P&L
 14  quote-distance P&L
 15  quote-distance fill count
+16  elastic misspecification P&L heatmaps
+17  elastic realized informed share
+18  Avellaneda-Stoikov risk-aversion frontier
 ```

@@ -101,9 +101,11 @@ The checked-in reference results use seed `20260831`, profile `full`, and engine
 | Paired comparison | Mean Bayesian-minus-static RMSE difference at `alpha = 0.20`: `-4.07`, with a 95% Monte Carlo interval of `[-4.15, -3.99]` |
 | Misspecification | True `alpha = 0.40`, assumed `0.20`: mean terminal P&L `-19.09`; correct specification: `0.41` |
 | Unknown alpha | Mean absolute error of the joint posterior mean: `0.067` |
-| Regime change | A 20-trade rolling filter adapts on `99.1%` of paths with median delay 17 trades; the full-history filter adapts on `13.0%` |
+| Regime change | `rolling-20` adapts on `99.1%` of paths (median delay 17) but raises fair-value RMSE to `7.82`; factorized `hmm-0.03` adapts on `95.6%` (median delay 29, post-switch MAE `0.116`) while keeping fair-value RMSE at `6.51` (below `full-history`'s `6.61`, which adapts on `13.0%`) |
 | Inventory skew | Increasing the skew coefficient from `0` to `0.10` reduces mean maximum inventory by `56.8%` and P&L volatility by `68.3%`, while mean P&L falls by `3.9%` |
-| Quote distance | Mean P&L peaks at a half-spread of `1.00` in the stated toy execution model |
+| Quote distance | Mean P&L peaks at a half-spread of `1.00` (matching the risk-neutral analytical optimum `1/k`) in the stated toy execution model |
+| Elastic misspecification | With noise elasticity `k = 0.35` and true `alpha = 0.20`, naive diagonal quoting (`assumed = 0.20`) loses `-12.32` as noise balking lifts realized informed share to `24.9%`; over-quoting (`assumed = 0.50`) yields `+1.09` at `82.8%` fill rate (`24.1%` realized informed share) |
+| Avellaneda-Stoikov | At risk aversion `gamma = 0.01`, finite-horizon Avellaneda-Stoikov achieves CARA certainty equivalent `73.51` (P&L SD `13.77`), edging midpoint-matched constant skew (`73.41`) and outperforming unskewed risk-neutral quoting (`66.21`, SD `52.14`) |
 
 These are simulation results under explicit assumptions. The misspecification P&L surface is particularly sensitive to exogenous execution, because excessively wide quotes do not lose flow in the information model.
 
